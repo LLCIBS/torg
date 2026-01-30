@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Торговый бот - Мониторинг</title>
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1/dist/chartjs-plugin-annotation.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: #fff;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1600px;
+            margin: 0 auto;
+        }
+        
+        .header {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 20px 30px;
+            margin-bottom: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .header h1 {
+            font-size: 28px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        
+        .status {
+            font-size: 16px;
+            padding: 8px 20px;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 20px;
+        }
+        
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+        
+        .card {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 20px;
+        }
+        
+        .card h3 {
+            font-size: 14px;
+            opacity: 0.8;
+            margin-bottom: 10px;
+        }
+        
+        .card .value {
+            font-size: 32px;
+            font-weight: bold;
+        }
+        
+        .card .subvalue {
+            font-size: 14px;
+            opacity: 0.7;
+            margin-top: 5px;
+        }
+        
+        .chart-container {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 20px;
+            margin-bottom: 20px;
+            height: 400px;
+        }
+        
+        .chart-container canvas {
+            max-height: 350px;
+        }
+        
+        .signal-indicator {
+            text-align: center;
+            font-size: 18px;
+            padding: 15px;
+            border-radius: 10px;
+            margin-top: 10px;
+        }
+        
+        .signal-buy {
+            background: rgba(34, 197, 94, 0.3);
+            border: 2px solid #22c55e;
+        }
+        
+        .signal-sell {
+            background: rgba(239, 68, 68, 0.3);
+            border: 2px solid #ef4444;
+        }
+        
+        .signal-neutral {
+            background: rgba(234, 179, 8, 0.3);
+            border: 2px solid #eab308;
+        }
+        
+        .trades-table {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 20px;
+            overflow-x: auto;
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        th {
+            font-weight: 600;
+            opacity: 0.8;
+        }
+        
+        .buy {
+            color: #22c55e;
+        }
+        
+        .sell {
+            color: #ef4444;
+        }
+        
+        .pulse {
+            animation: pulse 2s infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>
+                <span>📊</span>
+                <span>Торговый бот - Stochastic Strategy</span>
+            </h1>
+            <div>
+                <div class="status pulse" id="status">Подключение...</div>
+                <div style="font-size: 12px; opacity: 0.7; margin-top: 5px;" id="last-update">Ожидание данных...</div>
+            </div>
+        </div>
+        
+        <div class="grid">
+            <div class="card">
+                <h3>Stochastic %K</h3>
+                <div class="value" id="k-value">—</div>
+                <div class="subvalue">Быстрая линия</div>
+            </div>
+            
+            <div class="card">
+                <h3>Stochastic %D</h3>
+                <div class="value" id="d-value">—</div>
+                <div class="subvalue">Медленная линия</div>
+            </div>
+            
+            <div class="card">
+                <h3>Текущая позиция</h3>
+                <div class="value" id="position">нет</div>
+                <div class="subvalue">BUY / SELL / нет</div>
+            </div>
+            
+            <div class="card">
+                <h3>P&L</h3>
+                <div class="value" id="pnl">0 ₽</div>
+                <div class="subvalue">Прибыль/Убыток</div>
+            </div>
+        </div>
+        
+        <div class="card">
+            <h3>Расстояние до сигнала</h3>
+            <div class="signal-indicator" id="signal-indicator">
+                <div>До SELL: <span id="dist-sell">—</span> пунктов</div>
+                <div>До BUY: <span id="dist-buy">—</span> пунктов</div>
+            </div>
+        </div>
+        
+        <div class="chart-container">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                <h3 style="margin: 0;">График свечей (SBER)</h3>
+                <div id="candles-update-indicator" style="font-size: 12px; opacity: 0.7;">Ожидание данных...</div>
+            </div>
+            <canvas id="candlesChart"></canvas>
+        </div>
+        
+        <div class="chart-container">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                <h3 style="margin: 0;">Stochastic Oscillator</h3>
+                <div id="stoch-update-indicator" style="font-size: 12px; opacity: 0.7;">Ожидание данных...</div>
+            </div>
+            <canvas id="stochChart"></canvas>
+        </div>
+        
+        <div class="trades-table">
+            <h3>История сделок</h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Время</th>
+                        <th>Направление</th>
+                        <th>Инструмент</th>
+                        <th>Количество</th>
+                        <th>K / D</th>
+                    </tr>
+                </thead>
+                <tbody id="trades-body">
+                    <tr>
+                        <td colspan="5" style="text-align: center; opacity: 0.5;">Сделок пока нет</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    
+    <script>
+        // WebSocket подключение
+        const socket = io();
+        
+        // Графики (делаем глобальными для отладки)
+        const candlesCtx = document.getElementById('candlesChart').getContext('2d');
+        const stochCtx = document.getElementById('stochChart').getContext('2d');
+        
+        window.candlesChart = new Chart(candlesCtx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [{
+                    label: 'Цена закрытия',
+                    data: [],
+                    borderColor: '#22c55e',
+                    backgroundColor: 'rgba(34, 197, 94, 0.1)',
+                    tension: 0.1,
+                    fill: true,
+                    pointRadius: 0,
+                    pointHoverRadius: 4
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: {
+                    intersect: false,
+                    mode: 'index'
+                },
+                plugins: {
+                    legend: { labels: { color: '#fff' } },
+                    tooltip: {
+                        callbacks: {
+                            title: function(context) {
+                                return 'Время: ' + context[0].label;
+                            },
+                            label: function(context) {
+                                return 'Цена: ' + context.parsed.y.toFixed(2) + ' ₽';
+                            }
+                        },
+                        backgroundColor: 'rgba(0, 0, 0, 0.8)',
+                        titleColor: '#fff',
+                        bodyColor: '#22c55e',
+                        borderColor: '#22c55e',
+                        borderWidth: 1
+                    }
+                },
+                scales: {
+                    x: { 
+                        ticks: { 
+                            color: '#fff',
+                            maxTicksLimit: 10,
+                            callback: function(value, index, ticks) {
+                                const label = this.getLabelForValue(value);
+                                // Показываем только время (последние 5 символов если формат HH:MM:SS)
+                                if (label && label.length > 8) {
+                                    return label.substring(label.length - 8);
+                                }
+                                return label;
+                            }
+                        }, 
+                        grid: { color: 'rgba(255,255,255,0.1)' } 
+                    },
+                    y: { 
+                        ticks: { 
+                            color: '#fff',
+                            callback: function(value) {
+                                return value.toFixed(2) + ' ₽';
+                            }
+                        }, 
+                        grid: { color: 'rgba(255,255,255,0.1)' } 
+                    }
+                }
+            }
+        });
+        
+        window.stochChart = new Chart(stochCtx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: '%K (быстрая)',
+                        data: [],
+                        borderColor: '#3b82f6',
+                        backgroundColor: 'transparent',
+                        borderWidth: 2,
+                        tension: 0.1,
+                        pointRadius: 0,
+                        order: 2
+                    },
+                    {
+                        label: '%D (медленная)',
+                        data: [],
+                        borderColor: '#ef4444',
+                        backgroundColor: 'transparent',
+                        borderWidth: 2,
+                        tension: 0.1,
+                        pointRadius: 0,
+                        order: 2
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: {
+                    mode: 'index',
+                    intersect: false,
+                },
+                plugins: {
+                    legend: { 
+                        labels: { 
+                            color: '#fff',
+                            font: { size: 14 }
+                        } 
+                    },
+                    tooltip: {
+                        callbacks: {
+                            title: function(context) {
+                                return 'Время: ' + context[0].label;
+                            },
+                            label: function(context) {
+                                const value = context.parsed.y;
+                                const label = context.dataset.label;
+                                return label + ': ' + value.toFixed(2);
+                            }
+                        },
+                        backgroundColor: 'rgba(0, 0, 0, 0.8)',
+                        titleColor: '#fff',
+                        bodyColor: function(context) {
+                            return context.datasetIndex === 0 ? '#3b82f6' : '#ef4444';
+                        },
+                        borderColor: function(context) {
+                            return context.datasetIndex === 0 ? '#3b82f6' : '#ef4444';
+                        },
+                        borderWidth: 1
+                    },
+                    annotation: (typeof ChartAnnotation !== 'undefined' ? {
+                        annotations: {
+                            // Зона перекупленности (выше 80)
+                            overboughtBox: {
+                                type: 'box',
+                                yMin: 80,
+                                yMax: 100,
+                                backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                                borderWidth: 0
+                            },
+                            // Зона перепроданности (ниже 20)
+                            oversoldBox: {
+                                type: 'box',
+                                yMin: 0,
+                                yMax: 20,
+                                backgroundColor: 'rgba(34, 197, 94, 0.15)',
+                                borderWidth: 0
+                            },
+                            // Линия уровня 80 (SELL зона)
+                            sellLine: {
+                                type: 'line',
+                                yMin: 80,
+                                yMax: 80,
+                                borderColor: 'rgba(239, 68, 68, 0.8)',
+                                borderWidth: 3,
+                                borderDash: [10, 5],
+                                label: {
+                                    display: true,
+                                    content: 'SELL зона (80)',
+                                    position: 'end',
+                                    backgroundColor: 'rgba(239, 68, 68, 0.8)',
+                                    color: '#fff',
+                                    font: { size: 12, weight: 'bold' },
+                                    padding: 4
+                                }
+                            },
+                            // Линия уровня 20 (BUY зона)
+                            buyLine: {
+                                type: 'line',
+                                yMin: 20,
+                                yMax: 20,
+                                borderColor: 'rgba(34, 197, 94, 0.8)',
+                                borderWidth: 3,
+                                borderDash: [10, 5],
+                                label: {
+                                    display: true,
+                                    content: 'BUY зона (20)',
+                                    position: 'end',
+                                    backgroundColor: 'rgba(34, 197, 94, 0.8)',
+                                    color: '#fff',
+                                    font: { size: 12, weight: 'bold' },
+                                    padding: 4
+                                }
+                            },
+                            // Средняя линия 50
+                            midLine: {
+                                type: 'line',
+                                yMin: 50,
+                                yMax: 50,
+                                borderColor: 'rgba(255, 255, 255, 0.3)',
+                                borderWidth: 1,
+                                borderDash: [3, 3]
+                            }
+                        }
+                    } : undefined)
+                },
+                scales: {
+                    x: { 
+                        ticks: { 
+                            color: '#fff',
+                            maxTicksLimit: 10,
+                            callback: function(value, index, ticks) {
+                                const label = this.getLabelForValue(value);
+                                // Показываем только время (последние 5 символов если формат HH:MM:SS)
+                                if (label && label.length > 8) {
+                                    return label.substring(label.length - 8);
+                                }
+                                return label;
+                            }
+                        }, 
+                        grid: { color: 'rgba(255,255,255,0.1)' } 
+                    },
+                    y: { 
+                        min: 0, 
+                        max: 100,
+                        ticks: { 
+                            color: '#fff',
+                            stepSize: 20,
+                            callback: function(value) {
+                                if (value === 80) return '80 (SELL)';
+                                if (value === 20) return '20 (BUY)';
+                                return value;
+                            }
+                        }, 
+                        grid: { color: 'rgba(255,255,255,0.2)' } 
+                    }
+                }
+            }
+        });
+        
+        // Счетчик обновлений
+        let updateCount = 0;
+        let lastUpdateTime = Date.now();
+        
+        // Обработка обновлений
+        socket.on('update', (data) => {
+            updateCount++;
+            const now = Date.now();
+            const timeSinceLastUpdate = ((now - lastUpdateTime) / 1000).toFixed(1);
+            lastUpdateTime = now;
+            
+            // Логирование обновлений (для отладки)
+            console.log(`📊 Обновление #${updateCount} (через ${timeSinceLastUpdate}с):`, {
+                K: data.k.toFixed(2),
+                D: data.d.toFixed(2),
+                candles: data.candles?.length || 0,
+                stoch: data.stoch?.length || 0,
+                position: data.position
+            });
+            
+            // Обновляем показатели
+            document.getElementById('k-value').textContent = data.k.toFixed(2);
+            document.getElementById('d-value').textContent = data.d.toFixed(2);
+            document.getElementById('position').textContent = data.position;
+            document.getElementById('pnl').textContent = data.pnl.toFixed(2) + ' ₽';
+            document.getElementById('status').textContent = data.status;
+            
+            // Время последнего обновления
+            const currentTime = new Date();
+            document.getElementById('last-update').textContent = 
+                `Последнее обновление: ${currentTime.toLocaleTimeString('ru-RU')} | Обновлений: ${updateCount}`;
+            
+            // Расстояние до сигнала
+            document.getElementById('dist-sell').textContent = data.distance_sell.toFixed(1);
+            document.getElementById('dist-buy').textContent = data.distance_buy.toFixed(1);
+            
+            // Цвет индикатора
+            const indicator = document.getElementById('signal-indicator');
+            if (data.k > 80 && data.d > 80) {
+                indicator.className = 'signal-indicator signal-sell';
+            } else if (data.k < 20 && data.d < 20) {
+                indicator.className = 'signal-indicator signal-buy';
+            } else {
+                indicator.className = 'signal-indicator signal-neutral';
+            }
+            
+            // Сохраняем данные для отладки
+            window.lastUpdateData = data;
+            window.lastUpdateTime = Date.now();
+            
+            // Логируем изменения данных
+            if (window.lastPrice !== undefined && window.lastPrice !== data.last_price) {
+                console.log(`💰 Цена изменилась: ${window.lastPrice} → ${data.last_price}`);
+            }
+            window.lastPrice = data.last_price;
+            
+            // Обновляем график свечей
+            if (data.candles && Array.isArray(data.candles) && data.candles.length > 0) {
+                try {
+                    if (!window.candlesChart) {
+                        console.error('❌ График candlesChart не найден!');
+                        return;
+                    }
+                    
+                    // Используем время из данных
+                    const labels = data.candles.map(c => String(c.time || ''));
+                    const prices = data.candles.map(c => {
+                        const price = parseFloat(c.close);
+                        return isNaN(price) ? 0 : price;
+                    });
+                    
+                    if (labels.length !== prices.length) {
+                        console.error(`❌ Несоответствие размеров: labels=${labels.length}, prices=${prices.length}`);
+                        return;
+                    }
+                    
+                    // Проверяем изменились ли данные
+                    const oldLabels = window.candlesChart.data.labels || [];
+                    const oldData = window.candlesChart.data.datasets[0].data || [];
+                    const labelsChanged = JSON.stringify(oldLabels) !== JSON.stringify(labels);
+                    const dataChanged = JSON.stringify(oldData) !== JSON.stringify(prices);
+                    
+                    window.candlesChart.data.labels = labels;
+                    window.candlesChart.data.datasets[0].data = prices;
+                    
+                    // Обновляем индикатор
+                    const updateIndicator = document.getElementById('candles-update-indicator');
+                    if (updateIndicator) {
+                        const now = new Date();
+                        updateIndicator.textContent = `Обновлено: ${now.toLocaleTimeString('ru-RU')}`;
+                        updateIndicator.style.color = labelsChanged || dataChanged ? '#22c55e' : '#eab308';
+                        
+                        // Мигание при изменении
+                        if (labelsChanged || dataChanged) {
+                            updateIndicator.style.animation = 'pulse 0.5s';
+                            setTimeout(() => updateIndicator.style.animation = '', 500);
+                        }
+                    }
+                    
+                    // Принудительно обновляем график с анимацией
+                    window.candlesChart.update({
+                        duration: 0,  // Без задержки анимации
+                        lazy: false   // Принудительная перерисовка
+                    });
+                    
+                    if (labelsChanged || dataChanged) {
+                        console.log(`📈 График свечей ОБНОВЛЕН (данные изменились): ${data.candles.length} свечей, первая: ${prices[0]}, последняя: ${prices[prices.length-1]}`);
+                    } else {
+                        console.log(`📊 График свечей проверен (данные те же): ${data.candles.length} свечей, цена: ${prices[prices.length-1]}`);
+                    }
+                } catch (e) {
+                    console.error('❌ Ошибка обновления графика свечей:', e, e.stack);
+                }
+            } else {
+                console.warn('⚠ Нет данных свечей:', data.candles);
+            }
+            
+            // Обновляем график стохастика
+            if (data.stoch && Array.isArray(data.stoch) && data.stoch.length > 0) {
+                try {
+                    if (!window.stochChart) {
+                        console.error('❌ График stochChart не найден!');
+                        return;
+                    }
+                    
+                    // Используем время из данных
+                    const labels = data.stoch.map(s => String(s.time || ''));
+                    const kValues = data.stoch.map(s => {
+                        const val = parseFloat(s.k);
+                        return isNaN(val) ? 0 : val;
+                    });
+                    const dValues = data.stoch.map(s => {
+                        const val = parseFloat(s.d);
+                        return isNaN(val) ? 0 : val;
+                    });
+                    
+                    if (labels.length !== kValues.length || labels.length !== dValues.length) {
+                        console.error(`❌ Несоответствие размеров: labels=${labels.length}, K=${kValues.length}, D=${dValues.length}`);
+                        return;
+                    }
+                    
+                    // Проверяем изменились ли данные
+                    const oldStochLabels = window.stochChart.data.labels || [];
+                    const oldKData = window.stochChart.data.datasets[0].data || [];
+                    const oldDData = window.stochChart.data.datasets[1].data || [];
+                    const stochLabelsChanged = JSON.stringify(oldStochLabels) !== JSON.stringify(labels);
+                    const kChanged = JSON.stringify(oldKData) !== JSON.stringify(kValues);
+                    const dChanged = JSON.stringify(oldDData) !== JSON.stringify(dValues);
+                    
+                    window.stochChart.data.labels = labels;
+                    window.stochChart.data.datasets[0].data = kValues;
+                    window.stochChart.data.datasets[1].data = dValues;
+                    
+                    // Обновляем индикатор
+                    const stochUpdateIndicator = document.getElementById('stoch-update-indicator');
+                    if (stochUpdateIndicator) {
+                        const now = new Date();
+                        stochUpdateIndicator.textContent = `Обновлено: ${now.toLocaleTimeString('ru-RU')}`;
+                        stochUpdateIndicator.style.color = stochLabelsChanged || kChanged || dChanged ? '#22c55e' : '#eab308';
+                        
+                        // Мигание при изменении
+                        if (stochLabelsChanged || kChanged || dChanged) {
+                            stochUpdateIndicator.style.animation = 'pulse 0.5s';
+                            setTimeout(() => stochUpdateIndicator.style.animation = '', 500);
+                        }
+                    }
+                    
+                    // Принудительно обновляем график с анимацией
+                    window.stochChart.update({
+                        duration: 0,  // Без задержки анимации
+                        lazy: false   // Принудительная перерисовка
+                    });
+                    
+                    // Проверяем последние значения K и D
+                    const lastK = kValues[kValues.length - 1];
+                    const lastD = dValues[dValues.length - 1];
+                    
+                    if (stochLabelsChanged || kChanged || dChanged) {
+                        console.log(`📉 График стохастик ОБНОВЛЕН (данные изменились): ${data.stoch.length} точек, K=${lastK.toFixed(2)} D=${lastD.toFixed(2)}`);
+                    } else {
+                        console.log(`📊 График стохастик проверен (данные те же): ${data.stoch.length} точек, K=${lastK.toFixed(2)} D=${lastD.toFixed(2)}`);
+                    }
+                } catch (e) {
+                    console.error('❌ Ошибка обновления графика стохастика:', e, e.stack);
+                }
+            } else {
+                console.warn('⚠ Нет данных стохастика:', data.stoch);
+            }
+        });
+        
+        // Новая сделка
+        socket.on('trade', (trade) => {
+            const tbody = document.getElementById('trades-body');
+            const firstRow = tbody.querySelector('td[colspan]');
+            if (firstRow) tbody.innerHTML = '';
+            
+            const row = tbody.insertRow(0);
+            row.innerHTML = `
+                <td>${trade.time}</td>
+                <td class="${trade.side}">${trade.side.toUpperCase()}</td>
+                <td>${trade.symbol}</td>
+                <td>${trade.quantity}</td>
+                <td>${trade.k.toFixed(2)} / ${trade.d.toFixed(2)}</td>
+            `;
+            row.style.animation = 'pulse 1s';
+        });
+        
+        socket.on('connect', () => {
+            document.getElementById('status').textContent = '✓ Подключено';
+        });
+        
+        socket.on('disconnect', () => {
+            document.getElementById('status').textContent = '✗ Отключено';
+        });
+    </script>
+</body>
+</html>
+

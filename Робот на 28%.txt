@@ -1,0 +1,121 @@
+//+------------------------------------------------------------------+
+//|                                         Stochastic_Cross_Bot.mq4 |
+//|                        Based on user screenshots (Settings 15-5-5)|
+//|                        Updated: Entry on Signal Cross in Zone    |
+//+------------------------------------------------------------------+
+#property copyright "Perplexity AI"
+#property link      "https://www.perplexity.ai"
+#property version   "2.00"
+#property strict
+
+//--- Входные параметры
+input int    K_Period     = 15;    // %K Length (Период %K)
+input int    D_Period     = 5;     // %D Smoothing (Период %D)
+input int    Slowing      = 5;     // %K Smoothing (Замедление)
+input int    Up_Level     = 80;    // Верхняя граница (для Продажи)
+input int    Down_Level   = 20;    // Нижняя граница (для Покупки)
+input double LotSize      = 0.1;   // Объем сделки
+input int    MagicNumber  = 12345; // Уникальный номер ордеров бота
+input int    StopLoss     = 0;     // Стоп-лосс в пунктах (0 = выкл)
+input int    TakeProfit   = 0;     // Тейк-профит в пунктах (0 = выкл)
+
+//--- Глобальные переменные
+int Ticket = 0;
+
+//+------------------------------------------------------------------+
+//| Expert initialization function                                   |
+//+------------------------------------------------------------------+
+int OnInit()
+  {
+   return(INIT_SUCCEEDED);
+  }
+
+//+------------------------------------------------------------------+
+//| Expert tick function                                             |
+//+------------------------------------------------------------------+
+void OnTick()
+  {
+   // Получаем значения Главной (Синей) и Сигнальной (Оранжевой) линий
+   // 1 - это значение на закрытом баре (предыдущем), 2 - на пред-предыдущем.
+   // Используем закрытые бары, чтобы сигнал не "мигал".
+   
+   double K_Line_1 = iStochastic(NULL, 0, K_Period, D_Period, Slowing, MODE_SMA, 0, MODE_MAIN, 1);   // Синяя сейчас
+   double D_Line_1 = iStochastic(NULL, 0, K_Period, D_Period, Slowing, MODE_SMA, 0, MODE_SIGNAL, 1); // Оранжевая сейчас
+   
+   double K_Line_2 = iStochastic(NULL, 0, K_Period, D_Period, Slowing, MODE_SMA, 0, MODE_MAIN, 2);   // Синяя до этого
+   double D_Line_2 = iStochastic(NULL, 0, K_Period, D_Period, Slowing, MODE_SMA, 0, MODE_SIGNAL, 2); // Оранжевая до этого
+
+   //--- Логика входа
+   
+   // 1. Сигнал на ПРОДАЖУ (SELL):
+   // Условие А: Пересечение произошло ВЫШЕ уровня 80
+   // Условие Б: Синяя (K) пересекла Оранжевую (D) СВЕРХУ ВНИЗ
+   if(K_Line_1 > Up_Level && D_Line_1 > Up_Level) // Находимся в зоне перекупленности
+     {
+      if(K_Line_1 < D_Line_1 && K_Line_2 >= D_Line_2) // Пересечение вниз
+        {
+         if(CountOrders(OP_SELL) == 0)
+           {
+            CloseAll(OP_BUY); // Переворот (закрыть покупки)
+            Ticket = OrderSend(Symbol(), OP_SELL, LotSize, Bid, 3, 
+                     (StopLoss > 0 ? Bid + StopLoss * Point : 0), 
+                     (TakeProfit > 0 ? Bid - TakeProfit * Point : 0), 
+                     "Stoch Cross Sell", MagicNumber, 0, clrRed);
+           }
+        }
+     }
+
+   // 2. Сигнал на ПОКУПКУ (BUY):
+   // Условие А: Пересечение произошло НИЖЕ уровня 20
+   // Условие Б: Синяя (K) пересекла Оранжевую (D) СНИЗУ ВВЕРХ
+   if(K_Line_1 < Down_Level && D_Line_1 < Down_Level) // Находимся в зоне перепроданности
+     {
+      if(K_Line_1 > D_Line_1 && K_Line_2 <= D_Line_2) // Пересечение вверх
+        {
+         if(CountOrders(OP_BUY) == 0)
+           {
+            CloseAll(OP_SELL); // Переворот (закрыть продажи)
+            Ticket = OrderSend(Symbol(), OP_BUY, LotSize, Ask, 3, 
+                     (StopLoss > 0 ? Ask - StopLoss * Point : 0), 
+                     (TakeProfit > 0 ? Ask + TakeProfit * Point : 0), 
+                     "Stoch Cross Buy", MagicNumber, 0, clrGreen);
+           }
+        }
+     }
+  }
+
+//+------------------------------------------------------------------+
+//| Вспомогательная функция: Подсчет ордеров                         |
+//+------------------------------------------------------------------+
+int CountOrders(int type)
+  {
+   int count = 0;
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      if(OrderSelect(i, SELECT_BY_POS, MODE_TRADES))
+        {
+         if(OrderSymbol() == Symbol() && OrderMagicNumber() == MagicNumber && OrderType() == type)
+            count++;
+        }
+     }
+   return count;
+  }
+
+//+------------------------------------------------------------------+
+//| Вспомогательная функция: Закрытие всех ордеров типа              |
+//+------------------------------------------------------------------+
+void CloseAll(int type)
+  {
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      if(OrderSelect(i, SELECT_BY_POS, MODE_TRADES))
+        {
+         if(OrderSymbol() == Symbol() && OrderMagicNumber() == MagicNumber && OrderType() == type)
+           {
+            bool res;
+            if(type == OP_BUY)  res = OrderClose(OrderTicket(), OrderLots(), Bid, 3, clrWhite);
+            if(type == OP_SELL) res = OrderClose(OrderTicket(), OrderLots(), Ask, 3, clrWhite);
+           }
+        }
+     }
+  }
